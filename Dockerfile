@@ -1,54 +1,34 @@
-ARG OS_VERSION=24.04
-ARG LIB=uhd
-ARG LIB_VERSION=4.7.0.0
-ARG MARCH=native
-ARG NUM_CORES=""
+FROM ghcr.io/oran-testing/components_base AS builder
 
-FROM ubuntu:$OS_VERSION
-
-ENV CONFIG="configs/zmq/ue_zmq_docker.conf"
-ENV DEBIAN_FRONTEND=noninteractive
-
-RUN apt-get update && apt-get upgrade -y && \
-    apt-get install -y \
-    cmake \
-    make \
-    gcc \
-    g++ \
-    pkg-config \
-    libzmq3-dev \
-    iproute2 \
-    uhd-host \
-    libgtest-dev \
-    iperf3 \
-    libfftw3-dev \
-    libmbedtls-dev \
-    libsctp-dev \
-    libyaml-cpp-dev \
-    net-tools \
-    libboost-all-dev \
-    libconfig++-dev \
-    libxcb-cursor0 \
-    libgles2-mesa-dev \
-    gr-osmosdr \
-    libuhd-dev
-
-RUN mkdir -p /app
-
-WORKDIR /app
+WORKDIR /rtue
 
 COPY . .
 
-RUN mkdir -p /app/build
+RUN sed -i 's|#include "srsran/srslog/sink.h"|#include "srsran/srslog/sink.h"\n#undef stdout\n#undef stderr|g'   \
+    /rtue/lib/src/srslog/sinks/stream_sink.h && \
+    sed -i '21s|.*|#include <sys/time.h>|g' /rtue/lib/src/phy/io/netsource.c && \
+    sed -i -e '31,39s|.*||g' -e 's|#include <execinfo.h>||g' /rtue/lib/src/common/backtrace.c && \
+    find /rtue/ -type f -exec sed -i 's|uint |unsigned int |g' {} + && \
+    sed -i '145,147s|.*||g' /rtue/lib/src/common/threads.c && \
+    sed -i '21s|.*|#include <endian.h>|g' /rtue/lib/src/mac/mac_sch_pdu_nr.cc && \
+    sed -i '21s|.*|#include <endian.h>|g' /rtue/lib/src/mac/pdu.cc && \
+    sed -i 's|u_int32_t|uint32_t|g' /rtue/rtue/src/stack/upper/nas.cc && \
+    sed -i -e '28,30s|.*||g' -e '61s|.*||g' /rtue/lib/include/srsran/upper/ipv6.h
 
-WORKDIR /app/build
+RUN mkdir -p build && rm -rf build/*
 
-RUN cmake ../ && \
+WORKDIR /rtue/build
+
+RUN cmake -DENABLE_ZEROMQ=ON .. && \
     make -j$(nproc) && \
-    make install && \
-    srsran_install_configs.sh user && \
-    ldconfig
+    make install
 
-WORKDIR /app
+FROM alpine:latest
+ENV PYTHONUNBUFFERED=1
+RUN apk add --no-cache libstdc++ ca-certificates && update-ca-certificatesn || true
 
-CMD [ "sh", "-c", "/usr/local/bin/rtue /ue.conf $ARGS" ]
+COPY --from=builder /usr/local/bin/rtue /usr/local/bin/rtue
+
+ENV ARGS=""
+
+CMD ["sh", "-c", "/usr/local/bin/rtue --config /ue.conf ${ARGS}"]
