@@ -31,4 +31,6 @@ COPY --from=builder /usr/local/bin/rtue /usr/local/bin/rtue
 
 ENV ARGS=""
 
+ENV LD_LIBRARY_PATH=/usr/local/lib
+
 CMD ["sh", "-c", "/usr/local/bin/rtue --config /ue.conf ${ARGS}"]
